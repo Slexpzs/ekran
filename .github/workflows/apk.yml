@@ -69,6 +69,18 @@ jobs:
                   yazi.setText("Bilgisayar bekleniyor...");
                   kok.addView(sv, new FrameLayout.LayoutParams(-1, -1));
                   kok.addView(yazi, new FrameLayout.LayoutParams(-2, -2));
+                  // Tablet bosta sanip hizi dusurmesin: kosede surekli cizilen minik nokta
+                  View nokta = new View(this) {
+                      private boolean a;
+                      @Override
+                      protected void onDraw(android.graphics.Canvas cv) {
+                          a = !a;
+                          cv.drawColor(a ? 0xFF000000 : 0xFF010101);
+                          postInvalidateOnAnimation();
+                      }
+                  };
+                  if (android.os.Build.VERSION.SDK_INT >= 35) nokta.setRequestedFrameRate(120f);
+                  kok.addView(nokta, new FrameLayout.LayoutParams(4, 4, Gravity.BOTTOM | Gravity.RIGHT));
                   setContentView(kok);
               }
 
