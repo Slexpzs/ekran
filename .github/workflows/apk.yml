@@ -84,9 +84,42 @@ jobs:
                   setContentView(kok);
               }
 
+              private volatile boolean odak;
+
+              // Uygulama ondeyken ortada saga sola surukleme taklidi
+              private void surukle() {
+                  android.app.Instrumentation arac = new android.app.Instrumentation();
+                  android.graphics.Point b = new android.graphics.Point();
+                  getWindowManager().getDefaultDisplay().getRealSize(b);
+                  while (odak) {
+                      try {
+                          long t = android.os.SystemClock.uptimeMillis();
+                          float x = b.x / 2f, y = b.y / 2f;
+                          dokun(arac, t, MotionEvent.ACTION_DOWN, x, y);
+                          for (int a = 1; a <= 60 && odak; a++) {
+                              Thread.sleep(16);
+                              x = b.x / 2f + (float) Math.sin(a * Math.PI / 30) * 150;
+                              dokun(arac, t, MotionEvent.ACTION_MOVE, x, y);
+                          }
+                          dokun(arac, t, MotionEvent.ACTION_UP, x, y);
+                          Thread.sleep(30);
+                      } catch (Exception e) {
+                          try { Thread.sleep(500); } catch (InterruptedException i) { return; }
+                      }
+                  }
+              }
+
+              private void dokun(android.app.Instrumentation arac, long bas, int tur, float x, float y) {
+                  MotionEvent o = MotionEvent.obtain(bas, android.os.SystemClock.uptimeMillis(), tur, x, y, 0);
+                  o.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                  try { arac.sendPointerSync(o); } finally { o.recycle(); }
+              }
+
               @Override
               public void onWindowFocusChanged(boolean f) {
                   super.onWindowFocusChanged(f);
+                  odak = f;
+                  if (f) new Thread(this::surukle).start();
                   if (f) getWindow().getDecorView().setSystemUiVisibility(
                       View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                       | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
