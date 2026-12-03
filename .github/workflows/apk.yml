@@ -1,0 +1,209 @@
+name: APK yap
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Uygulamayi derle
+        run: |
+          set -e
+          mkdir -p src/com/ekran/yerli cls dex
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ekran.yerli">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="Ekran 120" android:usesCleartextTraffic="true" android:hardwareAccelerated="true">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:screenOrientation="sensorLandscape"
+                  android:configChanges="orientation|screenSize|keyboardHidden"
+                  android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          XML
+          cat > src/com/ekran/yerli/MainActivity.java <<'JAVA'
+          package com.ekran.yerli;
+
+          import android.app.Activity;
+          import android.graphics.Color;
+          import android.media.MediaCodec;
+          import android.media.MediaFormat;
+          import android.os.Bundle;
+          import android.view.*;
+          import android.widget.*;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.nio.ByteBuffer;
+
+          public class MainActivity extends Activity implements SurfaceHolder.Callback {
+              private TextView yazi;
+              private volatile boolean calis;
+              private Thread is;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  Display d = getWindowManager().getDefaultDisplay();
+                  Display.Mode en = d.getMode();
+                  for (Display.Mode m : d.getSupportedModes())
+                      if (m.getRefreshRate() > en.getRefreshRate()) en = m;
+                  WindowManager.LayoutParams p = getWindow().getAttributes();
+                  p.preferredDisplayModeId = en.getModeId();
+                  getWindow().setAttributes(p);
+
+                  FrameLayout kok = new FrameLayout(this);
+                  SurfaceView sv = new SurfaceView(this);
+                  sv.getHolder().addCallback(this);
+                  yazi = new TextView(this);
+                  yazi.setTextColor(Color.WHITE);
+                  yazi.setBackgroundColor(0x99000000);
+                  yazi.setText("Bilgisayar bekleniyor...");
+                  kok.addView(sv, new FrameLayout.LayoutParams(-1, -1));
+                  kok.addView(yazi, new FrameLayout.LayoutParams(-2, -2));
+                  setContentView(kok);
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean f) {
+                  super.onWindowFocusChanged(f);
+                  if (f) getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+              }
+
+              @Override
+              public void surfaceCreated(SurfaceHolder h) {
+                  Surface s = h.getSurface();
+                  s.setFrameRate(120f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                          Surface.CHANGE_FRAME_RATE_ALWAYS);
+                  calis = true;
+                  is = new Thread(() -> {
+                      while (calis) {
+                          try {
+                              oynat(s);
+                          } catch (Exception e) {
+                              goster("Baglanti yok: " + e.getMessage());
+                          }
+                          try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                      }
+                  });
+                  is.start();
+              }
+
+              @Override
+              public void surfaceChanged(SurfaceHolder h, int f, int w, int y) { }
+
+              @Override
+              public void surfaceDestroyed(SurfaceHolder h) {
+                  calis = false;
+                  is.interrupt();
+                  try { is.join(4000); } catch (InterruptedException e) { }
+              }
+
+              private void goster(String m) {
+                  yazi.post(() -> yazi.setText(m));
+              }
+
+              private int kare;
+              private long son;
+
+              private void oynat(Surface s) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL("http://localhost:8000/video").openConnection();
+                  c.setReadTimeout(3000);
+                  MediaCodec dec = null;
+                  try (InputStream in = c.getInputStream()) {
+                      dec = MediaCodec.createDecoderByType("video/avc");
+                      MediaFormat f = MediaFormat.createVideoFormat("video/avc", 1280, 768);
+                      f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                      f.setInteger(MediaFormat.KEY_OPERATING_RATE, 120);
+                      f.setInteger(MediaFormat.KEY_PRIORITY, 0);
+                      f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024);
+                      dec.configure(f, s, null, 0);
+                      dec.start();
+                      byte[] buf = new byte[4 * 1024 * 1024];
+                      int uz = 0, i = 4;
+                      long no = 0;
+                      while (calis) {
+                          if (uz == buf.length) uz = 0;
+                          int n = in.read(buf, uz, buf.length - uz);
+                          if (n < 0) return;
+                          uz += n;
+                          while (i + 3 < uz) {
+                              if (buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 1 && (buf[i + 3] & 31) == 9) {
+                                  int kes = buf[i - 1] == 0 ? i - 1 : i;
+                                  if (kes > 0) {
+                                      besle(dec, buf, kes, no++ * 8333);
+                                      System.arraycopy(buf, kes, buf, 0, uz - kes);
+                                      uz -= kes;
+                                      i = 4;
+                                      continue;
+                                  }
+                              }
+                              i++;
+                          }
+                          if (i > uz) i = 4;
+                          bosalt(dec);
+                      }
+                  } finally {
+                      if (dec != null) dec.release();
+                      c.disconnect();
+                  }
+              }
+
+              private void besle(MediaCodec dec, byte[] veri, int n, long zaman) {
+                  while (calis) {
+                      int k = dec.dequeueInputBuffer(2000);
+                      if (k >= 0) {
+                          ByteBuffer g = dec.getInputBuffer(k);
+                          g.clear();
+                          g.put(veri, 0, n);
+                          dec.queueInputBuffer(k, 0, n, zaman, 0);
+                          break;
+                      }
+                      bosalt(dec);
+                  }
+                  bosalt(dec);
+              }
+
+              private void bosalt(MediaCodec dec) {
+                  MediaCodec.BufferInfo bilgi = new MediaCodec.BufferInfo();
+                  int k;
+                  while ((k = dec.dequeueOutputBuffer(bilgi, 0)) != MediaCodec.INFO_TRY_AGAIN_LATER) {
+                      if (k >= 0) {
+                          dec.releaseOutputBuffer(k, true);
+                          kare++;
+                      }
+                  }
+                  long t = System.currentTimeMillis();
+                  if (t - son >= 1000) {
+                      int fps = kare;
+                      kare = 0;
+                      son = t;
+                      yazi.post(() -> yazi.setText("video " + fps + " fps | ekran "
+                              + Math.round(getWindowManager().getDefaultDisplay().getRefreshRate()) + " Hz"));
+                  }
+              }
+          }
+          JAVA
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          JAR=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -1)/android.jar
+          $BT/aapt2 link -I $JAR --manifest AndroidManifest.xml --min-sdk-version 31 --target-sdk-version 34 --version-code 1 --version-name 1.0 -o ham.apk
+          javac --release 11 -classpath $JAR -d cls src/com/ekran/yerli/MainActivity.java
+          $BT/d8 --lib $JAR --min-api 31 --output dex $(find cls -name '*.class')
+          zip -j ham.apk dex/classes.dex
+          $BT/zipalign -f 4 ham.apk hizali.apk
+          keytool -genkeypair -keystore k.jks -storepass android -keypass android -alias a -keyalg RSA -validity 10000 -dname CN=ekran
+          $BT/apksigner sign --ks k.jks --ks-pass pass:android --out ikinci-ekran.apk hizali.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ikinci-ekran-apk
+          path: ikinci-ekran.apk
